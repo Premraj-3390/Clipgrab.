@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: clipgrab
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: MAX_JOBS
+        value: "2"

@@ -1,175 +1,234 @@
-"""ClipGrab - a small local web app: paste a YouTube link, download video (up to 4K) or MP3.
-Requires: Python 3.9+, ffmpeg on PATH, and `pip install -r requirements.txt`.
-"""
-import os, re, shutil, tempfile, threading, time, uuid
-from flask import Flask, jsonify, request, send_file, send_from_directory, abort
+"""ClipGrab video and audio workspace."""
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from urllib.parse import urlparse
+
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 import yt_dlp
 
 app = Flask(__name__, static_folder="static", static_url_path="")
 WORK = os.path.join(tempfile.gettempdir(), "clipgrab")
 os.makedirs(WORK, exist_ok=True)
-JOBS = {}          # id -> dict(status, percent, speed, eta, file, title, error, created)
+JOBS = {}
 LOCK = threading.Lock()
-MAX_AGE = 60 * 60  # delete finished files after 1 hour
-
-YT_RE = re.compile(r"^https?://((www|m|music)\.)?(youtube\.com|youtu\.be)/", re.I)
-RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360]
+SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("MAX_JOBS", "2"))))
+MAX_AGE = 3600
+RESOLUTIONS = (4320, 2880, 2160, 1440, 1080, 720, 480, 360, 240, 144)
 
 
 def find_ffmpeg():
-    """Return path to ffmpeg: FFMPEG_PATH env var, system PATH, common install spots, then bundled fallback."""
-    p = os.environ.get("FFMPEG_PATH")
-    if p and os.path.exists(p): return p
-    p = shutil.which("ffmpeg")
-    if p: return p
-    for c in (r"C:\ffmpeg\bin\ffmpeg.exe", r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
-              os.path.expanduser(r"~\scoop\shims\ffmpeg.exe"), "/opt/homebrew/bin/ffmpeg",
-              "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
-        if os.path.exists(c): return c
+    path = os.environ.get("FFMPEG_PATH")
+    if path and os.path.exists(path):
+        return path
+    path = shutil.which("ffmpeg")
+    if path:
+        return path
     try:
         import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
+    except (ImportError, RuntimeError):
         return None
 
 
 FFMPEG = find_ffmpeg()
 
 
-def valid_url(u): return bool(u and YT_RE.match(u.strip()))
+def valid_url(url):
+    try:
+        parsed = urlparse(url)
+        return (parsed.scheme in ("http", "https")
+                and parsed.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com",
+                                        "music.youtube.com", "youtu.be")
+                and bool(parsed.path.strip("/")))
+    except (ValueError, TypeError):
+        return False
 
 
 def base_opts():
     return {"quiet": True, "no_warnings": True, "noplaylist": True}
 
 
-def fmt_dur(s):
-    if not s: return ""
-    s = int(s); h, r = divmod(s, 3600); m, s = divmod(r, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+def fmt_dur(seconds):
+    if not seconds:
+        return ""
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def clean_err(error):
+    return re.sub(r"\x1b\[[0-9;]*m", "", str(error)).replace("ERROR: ", "")[:300]
 
 
 @app.get("/")
-def index(): return send_from_directory("static", "index.html")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/formats")
+def formats():
+    return send_from_directory(app.static_folder, "formats.html")
+
+
+@app.get("/support")
+def support():
+    return send_from_directory(app.static_folder, "support.html")
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
 
 
 @app.post("/api/info")
 def info():
-    url = (request.json or {}).get("url", "").strip()
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url", "")).strip()
     if not valid_url(url):
-        return jsonify(error="That doesn't look like a YouTube link."), 400
+        return jsonify(error="Enter a valid YouTube video link."), 400
+    if not SLOTS.acquire(blocking=False):
+        return jsonify(error="The workspace is busy. Please try again shortly."), 503
     try:
-        with yt_dlp.YoutubeDL(base_opts()) as y:
-            d = y.extract_info(url, download=False)
-    except Exception as e:
-        return jsonify(error=clean_err(e)), 400
-    heights = {f.get("height") for f in d.get("formats", []) if f.get("vcodec") not in (None, "none") and f.get("height")}
-    avail = [h for h in RESOLUTIONS if any(x >= h for x in heights)]
-    # exact tiers actually offered (e.g. 2160 only if >=2160 exists)
-    avail = [h for h in RESOLUTIONS if any(x and x >= h * 0.95 for x in heights)]
-    return jsonify(title=d.get("title"), channel=d.get("uploader"), duration=fmt_dur(d.get("duration")),
-                   thumbnail=d.get("thumbnail"), resolutions=avail, max_height=max(heights) if heights else None)
+        with yt_dlp.YoutubeDL(base_opts()) as downloader:
+            video = downloader.extract_info(url, download=False)
+        heights = {f["height"] for f in video.get("formats", [])
+                   if f.get("vcodec") not in (None, "none") and f.get("height")}
+        return jsonify(title=video.get("title"), channel=video.get("uploader"),
+                       duration=fmt_dur(video.get("duration")), thumbnail=video.get("thumbnail"),
+                       resolutions=[h for h in RESOLUTIONS if h in heights],
+                       max_height=max(heights) if heights else None)
+    except Exception as error:
+        return jsonify(error=clean_err(error)), 400
+    finally:
+        SLOTS.release()
 
 
-def clean_err(e):
-    m = re.sub(r"\x1b\[[0-9;]*m", "", str(e))
-    m = m.replace("ERROR: ", "")
-    return m[:300]
+def video_selector(height, container):
+    limit = "" if height == "best" else f"[height<={height}]"
+    if container == "mp4":
+        return (f"bv{limit}[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/"
+                f"bv{limit}[ext=mp4]+ba[ext=m4a]/b{limit}[ext=mp4]")
+    return f"bv{limit}+ba/b{limit}"
 
 
-def run_job(jid, url, kind, height, abr):
+def run_job(jid, url, kind, height, container, abr):
     job = JOBS[jid]
-    outdir = os.path.join(WORK, jid); os.makedirs(outdir, exist_ok=True)
+    outdir = os.path.join(WORK, jid)
+    os.makedirs(outdir, exist_ok=True)
 
-    def hook(d):
-        if d["status"] == "downloading":
-            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            job["percent"] = round(d.get("downloaded_bytes", 0) / tot * 100, 1) if tot else job["percent"]
-            job["speed"] = d.get("_speed_str", "").strip()
-            job["eta"] = d.get("_eta_str", "").strip()
+    def hook(data):
+        if data.get("status") == "downloading":
+            total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+            job["percent"] = round(data.get("downloaded_bytes", 0) / total * 100, 1) if total else 0
+            job["speed"] = (data.get("_speed_str") or "").strip()
+            job["eta"] = (data.get("_eta_str") or "").strip()
             job["status"] = "downloading"
-        elif d["status"] == "finished":
+        elif data.get("status") == "finished":
             job["status"] = "processing"
 
     opts = base_opts() | {
         "outtmpl": os.path.join(outdir, "%(title).150B.%(ext)s"),
-        "progress_hooks": [hook], "restrictfilenames": False, "windowsfilenames": True,
-        "concurrent_fragment_downloads": 4,
+        "progress_hooks": [hook], "windowsfilenames": True,
         "ffmpeg_location": FFMPEG,
     }
-    if kind == "mp3":
-        opts |= {"format": "bestaudio/best",
-                 "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(abr)},
-                                    {"key": "FFmpegMetadata"}, {"key": "EmbedThumbnail"}],
-                 "writethumbnail": True}
+    if kind == "audio":
+        opts["format"] = "bestaudio/best"
+        if container == "mp3":
+            opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
+                                       "preferredquality": str(abr)}]
     else:
-        opts |= {"format": f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/bv*[height<={height}]+ba/b[height<={height}]/b",
-                 "merge_output_format": "mp4"}
+        opts["format"] = video_selector(height, container)
+        opts["merge_output_format"] = container
+        opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": container}]
     try:
-        try:
-            with yt_dlp.YoutubeDL(opts) as y:
-                d = y.extract_info(url, download=True)
-        except Exception:
-            if kind != "mp3": raise
-            # thumbnail embedding can fail on some setups; retry without it
-            opts["postprocessors"] = [p for p in opts["postprocessors"] if p["key"] != "EmbedThumbnail"]
-            opts["writethumbnail"] = False
-            with yt_dlp.YoutubeDL(opts) as y:
-                d = y.extract_info(url, download=True)
-        want = (".mp3",) if kind == "mp3" else (".mp4", ".mkv", ".webm")
-        files = [f for f in os.listdir(outdir) if f.lower().endswith(want)]
-        if not files: raise RuntimeError("Download finished but no output file was produced. Is ffmpeg installed?")
-        job["file"] = os.path.join(outdir, files[0])
-        job["title"] = d.get("title")
-        job["percent"] = 100; job["status"] = "done"
-    except Exception as e:
-        job["status"] = "error"; job["error"] = clean_err(e)
-    job["finished"] = time.time()
+        with yt_dlp.YoutubeDL(opts) as downloader:
+            video = downloader.extract_info(url, download=True)
+        files = [os.path.join(outdir, name) for name in os.listdir(outdir)
+                 if not name.endswith((".part", ".ytdl", ".tmp"))]
+        if not files:
+            raise RuntimeError("No output file was produced.")
+        job.update(file=max(files, key=os.path.getsize), title=video.get("title"),
+                   percent=100, status="done")
+    except Exception as error:
+        job.update(status="error", error=clean_err(error))
+    finally:
+        job["finished"] = time.time()
+        SLOTS.release()
 
 
 @app.post("/api/download")
 def download():
-    j = request.json or {}
-    url, kind = j.get("url", "").strip(), j.get("kind", "video")
-    if not valid_url(url): return jsonify(error="Invalid YouTube link."), 400
-    if kind not in ("video", "mp3"): return jsonify(error="Bad type."), 400
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url", "")).strip()
+    kind = data.get("kind", "video")
+    container = data.get("format", "mkv" if kind == "video" else "original")
+    height = data.get("height", "best")
+    abr = data.get("abr", 320)
+    if not valid_url(url):
+        return jsonify(error="Enter a valid YouTube video link."), 400
+    if kind not in ("video", "audio") or container not in (
+        ("mkv", "mp4") if kind == "video" else ("original", "mp3")
+    ):
+        return jsonify(error="Choose a supported file format."), 400
+    if height != "best" and height not in RESOLUTIONS:
+        return jsonify(error="Choose a supported resolution."), 400
+    if abr not in (128, 192, 256, 320):
+        return jsonify(error="Choose a supported audio bitrate."), 400
     if not FFMPEG:
-        return jsonify(error="ffmpeg was not found. Run: pip install imageio-ffmpeg  then restart the app."), 500
-    height = int(j.get("height", 1080)); abr = int(j.get("abr", 192))
-    height = height if height in RESOLUTIONS else 1080
-    abr = abr if abr in (128, 192, 256, 320) else 192
-    jid = uuid.uuid4().hex[:12]
+        return jsonify(error="FFmpeg is required. Install it and restart ClipGrab."), 503
+    if not SLOTS.acquire(blocking=False):
+        return jsonify(error="The workspace is busy. Please try again shortly."), 503
+    jid = uuid.uuid4().hex
     with LOCK:
-        JOBS[jid] = dict(status="starting", percent=0, speed="", eta="", file=None, title=None, error=None, created=time.time())
-    threading.Thread(target=run_job, args=(jid, url, kind, height, abr), daemon=True).start()
+        JOBS[jid] = dict(status="starting", percent=0, speed="", eta="", file=None,
+                         title=None, error=None, created=time.time())
+    threading.Thread(target=run_job, args=(jid, url, kind, height, container, abr), daemon=True).start()
     return jsonify(id=jid)
 
 
 @app.get("/api/progress/<jid>")
 def progress(jid):
-    j = JOBS.get(jid) or abort(404)
-    return jsonify({k: j[k] for k in ("status", "percent", "speed", "eta", "title", "error")})
+    with LOCK:
+        job = JOBS.get(jid)
+        if not job:
+            abort(404)
+        return jsonify({k: job.get(k) for k in ("status", "percent", "speed", "eta", "title", "error")})
 
 
 @app.get("/api/file/<jid>")
 def get_file(jid):
-    j = JOBS.get(jid) or abort(404)
-    if j["status"] != "done" or not j["file"] or not os.path.exists(j["file"]): abort(404)
-    return send_file(j["file"], as_attachment=True, download_name=os.path.basename(j["file"]))
+    job = JOBS.get(jid)
+    if not job or job["status"] != "done" or not job["file"] or not os.path.exists(job["file"]):
+        abort(404)
+    return send_file(job["file"], as_attachment=True, download_name=os.path.basename(job["file"]))
 
 
 def janitor():
     while True:
         time.sleep(300)
         now = time.time()
-        for jid, j in list(JOBS.items()):
-            if now - j.get("finished", j["created"] + 6 * 3600) > MAX_AGE:
-                shutil.rmtree(os.path.join(WORK, jid), ignore_errors=True); JOBS.pop(jid, None)
+        with LOCK:
+            expired = [jid for jid, job in JOBS.items()
+                       if job.get("finished") and now - job["finished"] > MAX_AGE]
+            for jid in expired:
+                JOBS.pop(jid, None)
+        for jid in expired:
+            shutil.rmtree(os.path.join(WORK, jid), ignore_errors=True)
+        # Remove leftover temporary files from previous application restarts.
+        for entry in os.scandir(WORK):
+            if (entry.is_dir() and re.fullmatch(r"[0-9a-f]{32}", entry.name)
+                    and entry.name not in JOBS and now - entry.stat().st_mtime > MAX_AGE):
+                shutil.rmtree(entry.path, ignore_errors=True)
 
+
+threading.Thread(target=janitor, daemon=True).start()
 
 if __name__ == "__main__":
-    threading.Thread(target=janitor, daemon=True).start()
     port = int(os.environ.get("PORT", 5000))
-    print(f"\n  ffmpeg: {FFMPEG or 'NOT FOUND'}")
-    print(f"\n  ClipGrab running -> http://127.0.0.1:{port}\n")
+    print(f"ClipGrab running at http://127.0.0.1:{port}")
     app.run(host="127.0.0.1", port=port, threaded=True)
