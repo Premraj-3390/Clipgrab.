@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101719">
+  <meta name="description" content="Save video and audio in the best available quality with ClipGrab.">
+  <title>ClipGrab — Video & Audio Studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="ClipGrab home">
+      <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 5v15m-6-6 6 6 6-6M7 22v4h18v-4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span>ClipGrab<span class="brand-dot">.</span></span>
+    </a>
+    <div class="header-right"><span class="free-pill"><i></i> Free to use</span><a class="guide-link" href="#guide">How it works <span aria-hidden="true">↗</span></a></div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyeline"></span> VIDEO & AUDIO STUDIO</div>
+        <h1 id="hero-title">Your clips,<br><em>at their best.</em></h1>
+        <p>Save videos and audio in the best quality available. A simple, free workspace for your next download.</p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <svg class="art-svg" viewBox="0 0 460 300" fill="none">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0.8" y2="1"><stop stop-color="#334f55"/><stop offset=".52" stop-color="#d48a70"/><stop offset="1" stop-color="#f2c19a"/></linearGradient>
+            <linearGradient id="mount" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#49656a"/><stop offset="1" stop-color="#1c343b"/></linearGradient>
+            <clipPath id="frameclip"><rect x="60" y="43" width="340" height="205" rx="13"/></clipPath>
+            <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a8c5be" opacity=".26"/></pattern>
+          </defs>
+          <rect x="8" y="12" width="444" height="280" rx="28" fill="url(#dots)" opacity=".6"/>
+          <g transform="rotate(-7 230 150)">
+            <rect x="54" y="37" width="352" height="217" rx="18" fill="#223638" stroke="#57706d" stroke-width="1.5"/>
+            <g clip-path="url(#frameclip)">
+              <rect x="60" y="43" width="340" height="205" fill="url(#sky)"/>
+              <circle cx="302" cy="106" r="29" fill="#ffd8a8"/>
+              <path d="M43 208 122 120 174 162 222 112 305 184 350 145 420 202V260H43Z" fill="#887c74"/>
+              <path d="m44 222 90-79 60 52 61-55 80 63 45-36 42 32v62H44Z" fill="url(#mount)"/>
+              <path d="m42 229 82-35 58 23 67-45 78 52 55-32 47 32v37H42Z" fill="#253e44"/>
+              <path d="M54 239c84-25 117 5 181-8s112-20 179 0v36H54Z" fill="#192f36"/>
+              <path d="M258 237h78m-58 5h37" stroke="#dba98b" opacity=".65"/>
+            </g>
+            <circle cx="230" cy="146" r="24" fill="#142729" fill-opacity=".72" stroke="#f6e7d6" stroke-opacity=".65"/>
+            <path d="m225 136 15 10-15 10Z" fill="#fff2df"/>
+          </g>
+          <g transform="translate(336 220) rotate(7)">
+            <rect width="92" height="46" rx="12" fill="#eaa988" stroke="#ffd2b5"/>
+            <text x="46" y="30" text-anchor="middle" fill="#26302c" font-size="22" font-weight="800" font-family="system-ui,sans-serif">4K</text>
+          </g>
+          <path d="M27 67h13m-6-6v12M417 42h13m-6-6v12" stroke="#e7a487" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </section>
+
+    <section class="workspace" aria-labelledby="workspace-title">
+      <div class="workspace-head"><div><div class="section-kicker">DOWNLOAD WORKSPACE</div><h2 id="workspace-title">Start with a link</h2></div><span class="step-badge">01 / 02</span></div>
+      <form id="form">
+        <label for="url">YouTube video URL</label>
+        <div class="input-row">
+          <div class="input-wrap">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m10 13 4-4m-6 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 1 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0" transform="translate(2 0)" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <input id="url" type="url" placeholder="Paste a YouTube link here" required autocomplete="off" spellcheck="false">
+            <button type="button" id="paste" class="paste">Paste</button>
+          </div>
+          <button class="primary" id="fetch" type="submit">Find video <span aria-hidden="true">→</span></button>
+        </div>
+        <p class="hint">Supports youtube.com and youtu.be links.</p>
+      </form>
+      <div class="message" id="msg" role="alert" hidden></div>
+      <section class="result" id="card" hidden aria-label="Download options">
+        <div class="result-top">
+          <img id="thumb" alt="" hidden>
+          <div><div class="section-kicker">VIDEO DETAILS</div><h3 id="title"></h3><p id="sub"></p></div>
+        </div>
+        <div class="options">
+          <div class="option-head"><h3>Download settings</h3><span class="step-badge">02 / 02</span></div>
+          <div class="seg" role="group" aria-label="Media type">
+            <button type="button" id="video" aria-pressed="true">Video</button>
+            <button type="button" id="audio" aria-pressed="false">Audio</button>
+          </div>
+          <div class="field"><div class="field-label" id="quality-label">Video quality</div><div class="chips" id="chips" role="group" aria-labelledby="quality-label"></div></div>
+          <div class="field"><div class="field-label" id="format-label">File format</div><div class="chips" id="formats" role="group" aria-labelledby="format-label"></div></div>
+          <p class="hint" id="quality-hint"></p>
+          <button class="primary download" id="dl" type="button">Prepare download <span aria-hidden="true">↓</span></button>
+          <div class="progress" id="prog" hidden aria-live="polite">
+            <div class="track"><div class="fill" id="fill"></div></div>
+            <div class="stat"><span id="phase">Starting…</span><span id="speed"></span></div>
+          </div>
+          <a class="save" id="done" hidden>Save file <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+    </section>
+    <section class="guide" id="guide" aria-labelledby="guide-title">
+      <div class="section-kicker">THE PROCESS</div>
+      <h2 id="guide-title">Three simple steps</h2>
+      <div class="steps">
+        <article><span class="num">01</span><h3>Paste a link</h3><p>Copy the URL of a YouTube video you have permission to save.</p></article>
+        <article><span class="num">02</span><h3>Choose quality</h3><p>Pick the best available stream or select a resolution and format.</p></article>
+        <article><span class="num">03</span><h3>Save your file</h3><p>Prepare the file, then save it to your device when it’s ready.</p></article>
+      </div>
+    </section>
+  </main>
+  <footer><span>ClipGrab<span class="brand-dot">.</span></span><p>Use only for content you own or have permission to download. YouTube’s terms may apply.</p></footer>
+</body>
+</html>
