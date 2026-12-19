@@ -4,6 +4,8 @@
 
 ClipGrab pairs a responsive Flask interface with background media preparation. Paste a video link, inspect available qualities, choose an output format and save the finished file.
 
+![ClipGrab homepage and download workspace](docs/images/homepage.png)
+
 ![ClipGrab workflow: paste a link, choose a format, save your file](docs/images/workflow.svg)
 
 ## Features
